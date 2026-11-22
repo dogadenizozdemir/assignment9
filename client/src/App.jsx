@@ -1,122 +1,201 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useCallback, useEffect, useState } from "react";
+import {
+  createBook,
+  deleteBook,
+  fetchBooks,
+  fetchStats,
+  patchBook,
+  updateBook,
+} from "./api/books.js";
+import StatsPanel from "./components/StatsPanel.jsx";
+import FilterBar from "./components/FilterBar.jsx";
+import BookForm from "./components/BookForm.jsx";
+import BookList from "./components/BookList.jsx";
+import "./App.css";
 
-function App() {
-  const [count, setCount] = useState(0)
+const DEFAULT_FILTERS = {
+  q: "",
+  genre: "all",
+  read: "all",
+  sort: "id",
+  order: "asc",
+};
+
+export default function App() {
+  const [books, setBooks] = useState([]);
+  const [stats, setStats] = useState(null);
+  const [filters, setFilters] = useState(DEFAULT_FILTERS);
+
+  const [loadingBooks, setLoadingBooks] = useState(true);
+  const [loadingStats, setLoadingStats] = useState(true);
+  const [listError, setListError] = useState("");
+  const [actionError, setActionError] = useState("");
+
+  const [editingBook, setEditingBook] = useState(null);
+  const [busyBookId, setBusyBookId] = useState(null);
+
+  const loadStats = useCallback(async () => {
+    setLoadingStats(true);
+    try {
+      const data = await fetchStats();
+      setStats(data);
+    } catch {
+      // Keep previous stats if stats refresh fails
+    } finally {
+      setLoadingStats(false);
+    }
+  }, []);
+
+  const reloadCurrentList = useCallback(async () => {
+    const data = await fetchBooks(filters);
+    setBooks([...data]);
+    setListError("");
+  }, [filters]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoadingBooks(true);
+    setListError("");
+
+    fetchBooks(filters, controller.signal)
+      .then((data) => {
+        setBooks([...data]);
+        setLoadingBooks(false);
+      })
+      .catch((err) => {
+        if (err.name === "AbortError") {
+          return;
+        }
+        setListError(err.message || "Could not load books");
+        setLoadingBooks(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [filters]);
+
+  useEffect(() => {
+    loadStats();
+  }, [loadStats]);
+
+  function handleFilterChange(field, value) {
+    setFilters((prev) => ({
+      ...prev,
+      [field]: value,
+    }));
+  }
+
+  function handleResetFilters() {
+    setFilters(DEFAULT_FILTERS);
+  }
+
+  async function handleFormSubmit(payload) {
+    setActionError("");
+    if (editingBook) {
+      await updateBook(editingBook.id, payload);
+      setEditingBook(null);
+    } else {
+      await createBook(payload);
+    }
+    await Promise.all([reloadCurrentList(), loadStats()]);
+  }
+
+  async function handleToggleRead(book) {
+    setActionError("");
+    setBusyBookId(book.id);
+    const nextRead = !book.read;
+    const nextRating = nextRead ? book.rating : null;
+
+    try {
+      await patchBook(book.id, {
+        read: nextRead,
+        rating: nextRating,
+      });
+      await Promise.all([reloadCurrentList(), loadStats()]);
+    } catch (err) {
+      setActionError(err.message || "Failed to update read status");
+    } finally {
+      setBusyBookId(null);
+    }
+  }
+
+  async function handleRateBook(book, ratingValue) {
+    setActionError("");
+    setBusyBookId(book.id);
+    const nextRating = ratingValue === "" ? null : Number(ratingValue);
+
+    try {
+      await patchBook(book.id, {
+        rating: nextRating,
+      });
+      await Promise.all([reloadCurrentList(), loadStats()]);
+    } catch (err) {
+      setActionError(err.message || "Failed to update rating");
+    } finally {
+      setBusyBookId(null);
+    }
+  }
+
+  async function handleDeleteBook(id) {
+    setActionError("");
+    setBusyBookId(id);
+
+    try {
+      await deleteBook(id);
+      if (editingBook && editingBook.id === id) {
+        setEditingBook(null);
+      }
+      await Promise.all([reloadCurrentList(), loadStats()]);
+    } catch (err) {
+      setActionError(err.message || "Failed to delete book");
+    } finally {
+      setBusyBookId(null);
+    }
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <div className="app-container">
+      <header className="app-header">
+        <h1>Reading List</h1>
+        <p className="subtitle">
+          Track your books, filter by genre or status, and rate what you have read.
+        </p>
+      </header>
 
-      <div className="ticks"></div>
+      <main className="app-main">
+        <StatsPanel stats={stats} loading={loadingStats} />
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+        <BookForm
+          key={editingBook ? `edit-${editingBook.id}` : "create-new"}
+          editingBook={editingBook}
+          onSubmit={handleFormSubmit}
+          onCancelEdit={() => setEditingBook(null)}
+        />
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+        {actionError && (
+          <div className="error-banner" role="alert">
+            {actionError}
+          </div>
+        )}
+
+        <FilterBar
+          filters={filters}
+          onFilterChange={handleFilterChange}
+          onReset={handleResetFilters}
+        />
+
+        <BookList
+          books={books}
+          loading={loadingBooks}
+          error={listError}
+          busyBookId={busyBookId}
+          onToggleRead={handleToggleRead}
+          onRateBook={handleRateBook}
+          onEditBook={(book) => setEditingBook(book)}
+          onDeleteBook={handleDeleteBook}
+        />
+      </main>
+    </div>
+  );
 }
-
-export default App
