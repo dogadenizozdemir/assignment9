@@ -212,3 +212,89 @@ Keep-Alive: timeout=5
 
 {"error":"Book not found"}
 ```
+
+## Installation & Running
+
+### Prerequisites
+- Node.js (current LTS, v20+ recommended)
+- npm
+
+### 1. Start the Backend Server
+Open a terminal in the project root (`assignment9/`) and run:
+
+    cd server
+    npm install
+    npm run dev
+
+- The API server listens on `http://localhost:3000` by default.
+- Environment variables (optional):
+  - `PORT` (defaults to `3000`)
+  - `CLIENT_ORIGIN` (defaults to `http://localhost:5173`)
+
+### 2. Start the React Client
+Open a second terminal in the project root (`assignment9/`) and run:
+
+    cd client
+    npm install
+    cp .env.example .env
+    npm run dev
+
+- The React app runs on `http://localhost:5173` by default.
+- Environment variable in `client/.env`:
+  - `VITE_API_URL=http://localhost:3000`
+
+## File Organization
+
+    /assignment9
+    ├── server/
+    │   ├── server.js          # Express 5 app, CORS setup, API routes, 404/500 error middleware
+    │   ├── booksStore.js      # In-memory book storage with async latency & immutable updates
+    │   ├── validate.js        # Manual validation for payloads, PATCH merges, IDs, and queries
+    │   ├── package.json
+    │   └── package-lock.json
+    ├── client/
+    │   ├── src/
+    │   │   ├── api/
+    │   │   │   └── books.js   # Centralized fetch module with error handling & URLSearchParams
+    │   │   ├── components/
+    │   │   │   ├── BookForm.jsx    # Form for creating (POST) and editing (PUT) books
+    │   │   │   ├── BookList.jsx    # Book cards with loading/error/empty states, PATCH & DELETE
+    │   │   │   ├── FilterBar.jsx   # Search, genre/read filters, and sort controls
+    │   │   │   └── StatsPanel.jsx  # Live reading statistics panel
+    │   │   ├── App.jsx        # Main state management & AbortController request cleanup
+    │   │   ├── App.css        # Application styles
+    │   │   ├── index.css      # Base reset styles
+    │   │   └── main.jsx       # React entry point
+    │   ├── .env.example       # Documents VITE_API_URL
+    │   ├── index.html
+    │   └── package.json
+    ├── .gitignore
+    └── README.md
+
+## Browser CORS Preflight Evidence (`OPTIONS`)
+
+When creating, updating, or deleting a book from the React client (`http://localhost:5173`) to the API server (`http://localhost:3000`), the browser detects a cross-origin request with `Content-Type: application/json` (and methods `PUT`, `PATCH`, or `DELETE`) and automatically sends an `OPTIONS` preflight request before the main request:
+
+- **Preflight Request (Browser DevTools -> Network tab):**
+  - **Method & URL:** `OPTIONS http://localhost:3000/api/books`
+  - **Status:** `204 No Content`
+  - **Request Headers:**
+    - `Origin: http://localhost:5173`
+    - `Access-Control-Request-Method: POST`
+    - `Access-Control-Request-Headers: content-type`
+- **Preflight Response Headers (from Express `cors` middleware):**
+  - `Access-Control-Allow-Origin: http://localhost:5173`
+  - `Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE`
+  - `Access-Control-Allow-Headers: content-type`
+  - `Vary: Origin`
+
+Once the browser confirms that `http://localhost:5173` and `content-type` are permitted, it immediately sends the actual `POST /api/books` request.
+
+## Self-Study Notes
+
+- **`URLSearchParams`:** Used in `client/src/api/books.js` to construct query strings safely (`params.set(...)` and `params.toString()`). It automatically URL-encodes spaces and special characters in user search terms (`q`).
+- **`String.prototype.localeCompare`:** Used in `server/server.js` when sorting books alphabetically by `title` or `author` (`a[sort].localeCompare(b[sort]) * direction`) so string sorting follows proper alphabetical rules.
+- **`import.meta.env` & `VITE_` Prefix:** Vite exposes environment variables through `import.meta.env`, but only variables prefixed with `VITE_` (such as `VITE_API_URL`) are bundled into client code so private server variables are never accidentally leaked to the browser.
+- **Empty `204` Response in Express 5:** In Express 5, `res.status(204).end()` returns a `204 No Content` status with an empty body for `DELETE /api/books/:id`. In `client/src/api/books.js`, checking `if (response.status === 204) return null;` avoids calling `response.json()` on an empty response body.
+- **Cancelling `fetch` with `AbortController`:** Inside `App.jsx`'s `useEffect`, a new `AbortController` is created whenever filters change and its `signal` is passed to `fetchBooks`. The cleanup function calls `controller.abort()`, and the `.catch` block ignores `AbortError` so slow older requests never overwrite newer results.
+- **Error Middleware Verification Route (`GET /api/crash`):** Added an intentional async error route (`GET /api/crash`) in `server/server.js` to prove that Express 5 catches rejected async handlers and forwards them to the 4-parameter error middleware (`500 { "error": "Something went wrong" }`).
