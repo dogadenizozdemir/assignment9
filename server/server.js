@@ -353,6 +353,64 @@ app.delete("/api/books/:id", async (req, res, next) => {
   } catch (err) {
     return handleRouteError(err, res, next);
   }
+});// ==================== STATS ROUTE ====================
+
+// GET /api/stats - Live reading statistics computed from MongoDB
+app.get("/api/stats", async (_req, res, next) => {
+  try {
+    const [result] = await Book.aggregate([
+      {
+        $facet: {
+          overview: [
+            {
+              $group: {
+                _id: null,
+                total: { $sum: 1 },
+                read: {
+                  $sum: { $cond: [{ $eq: ["$read", true] }, 1, 0] },
+                },
+                averageRating: { $avg: "$rating" },
+              },
+            },
+          ],
+          genres: [
+            {
+              $group: {
+                _id: "$genre",
+                count: { $sum: 1 },
+              },
+            },
+          ],
+        },
+      },
+    ]);
+
+    const overview = result?.overview?.[0];
+    const total = overview ? overview.total : 0;
+    const read = overview ? overview.read : 0;
+    const unread = total - read;
+    const averageRating =
+      overview && overview.averageRating !== null
+        ? Math.round(overview.averageRating * 10) / 10
+        : null;
+
+    const byGenre = {};
+    for (const item of result?.genres || []) {
+      if (item._id && item.count > 0) {
+        byGenre[item._id] = item.count;
+      }
+    }
+
+    return res.status(200).json({
+      total,
+      read,
+      unread,
+      averageRating,
+      byGenre,
+    });
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
 });
 
 // ==================== 404 & ERROR MIDDLEWARE ====================
