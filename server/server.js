@@ -1,210 +1,152 @@
 import express from "express";
 import cors from "cors";
+import mongoose from "mongoose";
+import Author from "./models/Author.js";
+import Book from "./models/Book.js";
 import {
-  createBook,
-  deleteBook,
-  getAllBooks,
-  getBookById,
-  getStats,
-  hasDuplicateBook,
-  replaceBook,
-  updateBook,
-} from "./booksStore.js";
-import {
-  mergeAndValidatePatch,
-  parsePositiveInt,
-  validateBookPayload,
-  validateBooksQuery,
-} from "./validate.js";
+  HttpError,
+  assertValidObjectId,
+  handleRouteError,
+} from "./errors.js";
+
+const PORT = Number(process.env.PORT) || 3000;
+const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
+const MONGODB_URI =
+  process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/readinglist";
 
 const app = express();
-const PORT = process.env.PORT || 3000;
-const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
 
 app.use(
   cors({
     origin: CLIENT_ORIGIN,
   })
 );
-
 app.use(express.json());
 
-// Return JSON 400 error if incoming JSON body is malformed
-app.use((err, req, res, next) => {
-  if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
-    return res.status(400).json({ error: "Invalid JSON in request body" });
+function ensureJsonObject(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new HttpError(400, "Request body must be a JSON object");
   }
-  next(err);
+}
+
+// ==================== AUTHORS ROUTES ====================
+
+// GET /api/authors - All authors sorted by name
+app.get("/api/authors", async (_req, res, next) => {
+  try {
+    const authors = await Author.find().sort({ name: 1 });
+    return res.status(200).json(authors);
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
 });
 
-app.get("/api/books", async (req, res) => {
-  const { error, data } = validateBooksQuery(req.query);
-  if (error) {
-    return res.status(400).json({ error });
+// GET /api/authors/:id - Single author
+app.get("/api/authors/:id", async (req, res, next) => {
+  try {
+    assertValidObjectId(req.params.id, "author id");
+    const author = await Author.findById(req.params.id);
+    if (!author) {
+      throw new HttpError(404, "Author not found");
+    }
+    return res.status(200).json(author);
+  } catch (err) {
+    return handleRouteError(err, res, next);
   }
+});
 
-  const { genre, read, q, sort, order, limit, page } = data;
-  let result = await getAllBooks();
+// POST /api/authors - Create a new author
+app.post("/api/authors", async (req, res, next) => {
+  try {
+    ensureJsonObject(req.body);
+    const { id: _ignoredId, _id: _ignoredMongoId, ...payload } = req.body;
 
-  if (genre !== null) {
-    result = result.filter((book) => book.genre === genre);
+    const author = await Author.create(payload);
+    return res
+      .status(201)
+      .location(`/api/authors/${author.id}`)
+      .json(author);
+  } catch (err) {
+    return handleRouteError(err, res, next);
   }
+});
 
-  if (read !== null) {
-    result = result.filter((book) => book.read === read);
-  }
+// PATCH /api/authors/:id - Partially update an author
+app.patch("/api/authors/:id", async (req, res, next) => {
+  try {
+    assertValidObjectId(req.params.id, "author id");
+    ensureJsonObject(req.body);
 
-  if (q !== "") {
-    result = result.filter(
-      (book) =>
-        book.title.toLowerCase().includes(q) ||
-        book.author.toLowerCase().includes(q)
-    );
-  }
-
-  const direction = order === "desc" ? -1 : 1;
-
-  result = [...result].sort((a, b) => {
-    if (sort === "rating") {
-      if (a.rating === null && b.rating === null) return 0;
-      if (a.rating === null) return 1;
-      if (b.rating === null) return -1;
-      return (a.rating - b.rating) * direction;
+    const author = await Author.findById(req.params.id);
+    if (!author) {
+      throw new HttpError(404, "Author not found");
     }
 
-    if (sort === "title" || sort === "author") {
-      return a[sort].localeCompare(b[sort]) * direction;
+    const { id: _ignoredId, _id: _ignoredMongoId, ...updates } = req.body;
+    author.set(updates);
+    await author.save();
+
+    return res.status(200).json(author);
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
+});
+
+// DELETE /api/authors/:id - Delete an author who has no books
+app.delete("/api/authors/:id", async (req, res, next) => {
+  try {
+    assertValidObjectId(req.params.id, "author id");
+
+    const author = await Author.findById(req.params.id);
+    if (!author) {
+      throw new HttpError(404, "Author not found");
     }
 
-    return (a[sort] - b[sort]) * direction;
-  });
+    const bookCount = await Book.countDocuments({ author: author._id });
+    if (bookCount > 0) {
+      throw new HttpError(409, "Cannot delete an author who still has books");
+    }
 
-  const startIndex = (page - 1) * limit;
-  const paginated = result.slice(startIndex, startIndex + limit);
-
-  return res.status(200).json(paginated);
+    await author.deleteOne();
+    return res.status(204).end();
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
 });
 
-app.get("/api/books/:id", async (req, res) => {
-  const id = parsePositiveInt(req.params.id);
-  if (!id) {
-    return res.status(400).json({ error: "Book ID must be a positive integer" });
-  }
+// ==================== 404 & ERROR MIDDLEWARE ====================
 
-  const book = await getBookById(id);
-  if (!book) {
-    return res.status(404).json({ error: "Book not found" });
-  }
-
-  return res.status(200).json(book);
-});
-
-app.post("/api/books", async (req, res) => {
-  const { error, data } = validateBookPayload(req.body);
-  if (error) {
-    return res.status(400).json({ error });
-  }
-
-  const duplicate = await hasDuplicateBook(data.title, data.author);
-  if (duplicate) {
-    return res
-      .status(409)
-      .json({ error: "A book with the same title and author already exists" });
-  }
-
-  const created = await createBook(data);
-  return res.status(201).location(`/api/books/${created.id}`).json(created);
-});
-
-app.put("/api/books/:id", async (req, res) => {
-  const id = parsePositiveInt(req.params.id);
-  if (!id) {
-    return res.status(400).json({ error: "Book ID must be a positive integer" });
-  }
-
-  const existing = await getBookById(id);
-  if (!existing) {
-    return res.status(404).json({ error: "Book not found" });
-  }
-
-  const { error, data } = validateBookPayload(req.body);
-  if (error) {
-    return res.status(400).json({ error });
-  }
-
-  const duplicate = await hasDuplicateBook(data.title, data.author, id);
-  if (duplicate) {
-    return res
-      .status(409)
-      .json({ error: "A book with the same title and author already exists" });
-  }
-
-  const updated = await replaceBook(id, data);
-  return res.status(200).json(updated);
-});
-
-app.patch("/api/books/:id", async (req, res) => {
-  const id = parsePositiveInt(req.params.id);
-  if (!id) {
-    return res.status(400).json({ error: "Book ID must be a positive integer" });
-  }
-
-  const existing = await getBookById(id);
-  if (!existing) {
-    return res.status(404).json({ error: "Book not found" });
-  }
-
-  const { error, data } = mergeAndValidatePatch(existing, req.body);
-  if (error) {
-    return res.status(400).json({ error });
-  }
-
-  const duplicate = await hasDuplicateBook(data.title, data.author, id);
-  if (duplicate) {
-    return res
-      .status(409)
-      .json({ error: "A book with the same title and author already exists" });
-  }
-
-  const updated = await updateBook(id, data);
-  return res.status(200).json(updated);
-});
-
-app.delete("/api/books/:id", async (req, res) => {
-  const id = parsePositiveInt(req.params.id);
-  if (!id) {
-    return res.status(400).json({ error: "Book ID must be a positive integer" });
-  }
-
-  const deleted = await deleteBook(id);
-  if (!deleted) {
-    return res.status(404).json({ error: "Book not found" });
-  }
-
-  return res.status(204).end();
-});
-
-app.get("/api/stats", async (req, res) => {
-  const stats = await getStats();
-  return res.status(200).json(stats);
-});
-
-// Deliberate async error route to verify error-handling middleware
-app.get("/api/crash", async (req, res) => {
-  throw new Error("Simulated async crash");
-});
-
-
-app.use("/api", (req, res) => {
+app.use("/api", (_req, res) => {
   return res.status(404).json({ error: "Not found" });
 });
 
+app.use((err, _req, res, _next) => {
+  if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
+    return res.status(400).json({ error: "Malformed JSON in request body" });
+  }
 
-app.use((err, req, res, next) => {
-  console.error(err);
+  console.error("Unhandled server error:", err);
   return res.status(500).json({ error: "Something went wrong" });
 });
 
-app.listen(PORT, () => {
-  console.log(`Server listening on http://localhost:${PORT}`);
-});
+// ==================== DATABASE & SERVER STARTUP ====================
+
+async function startServer() {
+  try {
+    await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+    console.log("Connected to MongoDB");
+
+    await Author.init();
+    await Book.init();
+    console.log("Database indexes initialized");
+
+    app.listen(PORT, () => {
+      console.log(`Server listening on http://localhost:${PORT}`);
+    });
+  } catch (err) {
+    console.error("Failed to connect to MongoDB:", err.message);
+    process.exit(1);
+  }
+}
+
+startServer();
