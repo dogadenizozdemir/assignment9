@@ -2,7 +2,7 @@ import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
 import Author from "./models/Author.js";
-import Book from "./models/Book.js";
+import Book, { ALLOWED_GENRES } from "./models/Book.js";
 import {
   HttpError,
   assertValidObjectId,
@@ -14,11 +14,15 @@ const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
 const MONGODB_URI =
   process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/readinglist";
 
+const ALLOWED_SORT_FIELDS = ["title", "year", "rating", "createdAt"];
+const ALLOWED_ORDERS = ["asc", "desc"];
+
 const app = express();
 
 app.use(
   cors({
     origin: CLIENT_ORIGIN,
+    exposedHeaders: ["X-Total-Count"],
   })
 );
 app.use(express.json());
@@ -27,6 +31,34 @@ function ensureJsonObject(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new HttpError(400, "Request body must be a JSON object");
   }
+}
+
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+async function ensureAuthorExists(authorId) {
+  if (authorId === undefined || authorId === null || authorId === "") {
+    return;
+  }
+  if (!mongoose.isValidObjectId(authorId)) {
+    throw new HttpError(400, "Invalid author id");
+  }
+  const exists = await Author.exists({ _id: authorId });
+  if (!exists) {
+    throw new HttpError(400, "Author does not exist");
+  }
+}
+
+function parsePositiveInt(rawValue, paramName, max = Infinity) {
+  if (typeof rawValue !== "string" || !/^\d+$/.test(rawValue)) {
+    throw new HttpError(400, `Invalid ${paramName} parameter`);
+  }
+  const parsed = Number(rawValue);
+  if (parsed < 1 || parsed > max) {
+    throw new HttpError(400, `Invalid ${paramName} parameter`);
+  }
+  return parsed;
 }
 
 // ==================== AUTHORS ROUTES ====================
@@ -108,6 +140,215 @@ app.delete("/api/authors/:id", async (req, res, next) => {
     }
 
     await author.deleteOne();
+    return res.status(204).end();
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
+});
+
+// ==================== BOOKS ROUTES ====================
+
+// GET /api/books - List books with filtering, sorting, and paging
+app.get("/api/books", async (req, res, next) => {
+  try {
+    for (const [key, value] of Object.entries(req.query)) {
+      if (Array.isArray(value)) {
+        throw new HttpError(400, `Repeated query parameter: ${key}`);
+      }
+    }
+
+    const {
+      genre,
+      read,
+      author,
+      tag,
+      q,
+      sort = "createdAt",
+      order = "asc",
+      limit: rawLimit,
+      page: rawPage,
+    } = req.query;
+
+    const filter = {};
+
+    if (genre !== undefined) {
+      if (!ALLOWED_GENRES.includes(genre)) {
+        throw new HttpError(400, "Invalid genre query parameter");
+      }
+      filter.genre = genre;
+    }
+
+    if (read !== undefined) {
+      if (read !== "true" && read !== "false") {
+        throw new HttpError(400, "Invalid read query parameter");
+      }
+      filter.read = read === "true";
+    }
+
+    if (author !== undefined) {
+      assertValidObjectId(author, "author query parameter");
+      filter.author = author;
+    }
+
+    if (tag !== undefined) {
+      const normalizedTag = tag.trim().toLowerCase();
+      if (!normalizedTag) {
+        throw new HttpError(400, "Invalid tag query parameter");
+      }
+      filter.tags = normalizedTag;
+    }
+
+    if (q !== undefined) {
+      const trimmedQuery = q.trim();
+      if (trimmedQuery.length > 0) {
+        filter.title = {
+          $regex: escapeRegex(trimmedQuery),
+          $options: "i",
+        };
+      }
+    }
+
+    if (!ALLOWED_SORT_FIELDS.includes(sort)) {
+      throw new HttpError(400, "Invalid sort query parameter");
+    }
+
+    if (!ALLOWED_ORDERS.includes(order)) {
+      throw new HttpError(400, "Invalid order query parameter");
+    }
+
+    const limit =
+      rawLimit !== undefined ? parsePositiveInt(rawLimit, "limit", 50) : 10;
+    const page =
+      rawPage !== undefined ? parsePositiveInt(rawPage, "page") : 1;
+
+    const direction = order === "desc" ? -1 : 1;
+    const skip = (page - 1) * limit;
+
+    const [books, totalCount] = await Promise.all([
+      Book.find(filter)
+        .sort({ [sort]: direction, _id: 1 })
+        .skip(skip)
+        .limit(limit)
+        .populate("author", "name"),
+      Book.countDocuments(filter),
+    ]);
+
+    res.set("X-Total-Count", String(totalCount));
+    return res.status(200).json(books);
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
+});
+
+// GET /api/books/:id - Single book with populated author
+app.get("/api/books/:id", async (req, res, next) => {
+  try {
+    assertValidObjectId(req.params.id, "book id");
+
+    const book = await Book.findById(req.params.id).populate("author", "name");
+    if (!book) {
+      throw new HttpError(404, "Book not found");
+    }
+
+    return res.status(200).json(book);
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
+});
+
+// POST /api/books - Create a new book
+app.post("/api/books", async (req, res, next) => {
+  try {
+    ensureJsonObject(req.body);
+    const { id: _ignoredId, _id: _ignoredMongoId, ...payload } = req.body;
+
+    await ensureAuthorExists(payload.author);
+
+    const book = await Book.create(payload);
+    await book.populate("author", "name");
+
+    return res
+      .status(201)
+      .location(`/api/books/${book.id}`)
+      .json(book);
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
+});
+
+// PUT /api/books/:id - Replace a book with a complete body
+app.put("/api/books/:id", async (req, res, next) => {
+  try {
+    assertValidObjectId(req.params.id, "book id");
+    ensureJsonObject(req.body);
+
+    const book = await Book.findById(req.params.id);
+    if (!book) {
+      throw new HttpError(404, "Book not found");
+    }
+
+    await ensureAuthorExists(req.body.author);
+
+    book.title = req.body.title;
+    book.author = req.body.author;
+    book.year = req.body.year;
+    book.genre = req.body.genre !== undefined ? req.body.genre : "other";
+    book.read = req.body.read !== undefined ? req.body.read : false;
+    book.rating = req.body.rating !== undefined ? req.body.rating : null;
+    book.tags = req.body.tags !== undefined ? req.body.tags : [];
+
+    await book.save();
+    await book.populate("author", "name");
+
+    return res.status(200).json(book);
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
+});
+
+// PATCH /api/books/:id - Partially update a book
+app.patch("/api/books/:id", async (req, res, next) => {
+  try {
+    assertValidObjectId(req.params.id, "book id");
+    ensureJsonObject(req.body);
+
+    const book = await Book.findById(req.params.id);
+    if (!book) {
+      throw new HttpError(404, "Book not found");
+    }
+
+    if (req.body.author !== undefined) {
+      await ensureAuthorExists(req.body.author);
+    }
+
+    const {
+      id: _ignoredId,
+      _id: _ignoredMongoId,
+      createdAt: _ignoredCreated,
+      updatedAt: _ignoredUpdated,
+      ...updates
+    } = req.body;
+
+    book.set(updates);
+    await book.save();
+    await book.populate("author", "name");
+
+    return res.status(200).json(book);
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
+});
+
+// DELETE /api/books/:id - Delete a book
+app.delete("/api/books/:id", async (req, res, next) => {
+  try {
+    assertValidObjectId(req.params.id, "book id");
+
+    const deleted = await Book.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      throw new HttpError(404, "Book not found");
+    }
+
     return res.status(204).end();
   } catch (err) {
     return handleRouteError(err, res, next);
