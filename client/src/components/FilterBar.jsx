@@ -14,6 +14,7 @@ export default function FilterBar({ filters, authors, onFilterChange, onReset })
     filters.genre !== "all" ||
     filters.read !== "all" ||
     filters.author !== "all" ||
+    filters.tag !== "" ||
     filters.sort !== "createdAt" ||
     filters.order !== "asc";
 
@@ -59,6 +60,17 @@ export default function FilterBar({ filters, authors, onFilterChange, onReset })
             </option>
           ))}
         </select>
+      </div>
+
+      <div className="filter-group">
+        <label htmlFor="tag-input">Tag</label>
+        <input
+          id="tag-input"
+          type="text"
+          placeholder="e.g. sci-fi"
+          value={filters.tag}
+          onChange={(e) => onFilterChange("tag", e.target.value)}
+        />
       </div>
 
       <div className="filter-group">

@@ -8,6 +8,7 @@ export default function BookList({
   onRateBook,
   onEditBook,
   onDeleteBook,
+  onSelectTag,
 }) {
   if (loading) {
     return (
@@ -64,6 +65,22 @@ export default function BookList({
                 </div>
                 <span className="genre-tag">{book.genre}</span>
               </div>
+
+              {Array.isArray(book.tags) && book.tags.length > 0 && (
+                <div className="book-tags">
+                  {book.tags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      className="tag-pill"
+                      onClick={() => onSelectTag(tag)}
+                      title={`Filter by #${tag}`}
+                    >
+                      #{tag}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <div className="book-controls">
                 <button

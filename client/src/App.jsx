@@ -24,6 +24,7 @@ const DEFAULT_FILTERS = {
   genre: "all",
   read: "all",
   author: "all",
+  tag: "",
   sort: "createdAt",
   order: "asc",
   limit: 6,
@@ -240,6 +241,7 @@ export default function App() {
           onRateBook={handleRateBook}
           onEditBook={(book) => setEditingBook(book)}
           onDeleteBook={handleDeleteBook}
+          onSelectTag={(tag) => handleFilterChange("tag", tag)}
         />
       </main>
     </div>

@@ -14,6 +14,7 @@ const INITIAL_FORM = {
   author: "",
   year: "",
   genre: "fiction",
+  tags: "",
   read: false,
   rating: "",
 };
@@ -32,6 +33,7 @@ export default function BookForm({ authors, editingBook, onSubmit, onCancelEdit 
           author: getAuthorId(editingBook.author),
           year: String(editingBook.year),
           genre: editingBook.genre,
+          tags: Array.isArray(editingBook.tags) ? editingBook.tags.join(", ") : "",
           read: editingBook.read,
           rating: editingBook.rating !== null ? String(editingBook.rating) : "",
         }
@@ -64,11 +66,17 @@ export default function BookForm({ authors, editingBook, onSubmit, onCancelEdit 
     setSubmitting(true);
 
     const parsedYear = formData.year.trim() === "" ? "" : Number(formData.year);
+    const parsedTags = formData.tags
+      .split(",")
+      .map((tag) => tag.trim().toLowerCase())
+      .filter(Boolean);
+
     const payload = {
       title: formData.title,
       author: formData.author,
       year: parsedYear,
       genre: formData.genre,
+      tags: parsedTags,
       read: formData.read,
       rating:
         formData.read && formData.rating !== "" ? Number(formData.rating) : null,
@@ -159,6 +167,18 @@ export default function BookForm({ authors, editingBook, onSubmit, onCancelEdit 
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="book-tags">Tags (comma-separated, max 5)</label>
+            <input
+              id="book-tags"
+              name="tags"
+              type="text"
+              placeholder="e.g. classic, sci-fi, space"
+              value={formData.tags}
+              onChange={handleChange}
+            />
           </div>
         </div>
 
