@@ -380,3 +380,42 @@ button:disabled {
   border-color: #c7d2fe;
   color: #3730a3;
 }
+
+/* Book List Header & Pagination */
+.book-list-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.book-list-header h2 {
+  margin: 0;
+}
+
+.page-size-control {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.page-size-control select {
+  padding: 0.3rem 0.5rem;
+  font-size: 0.85rem;
+}
+
+.pagination-bar {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid #e5e7eb;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
+.page-info {
+  font-size: 0.9rem;
+  color: #4b5563;
+}

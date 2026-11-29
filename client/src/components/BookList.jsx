@@ -1,6 +1,8 @@
 export default function BookList({
   books,
   totalBooks,
+  page,
+  limit,
   loading,
   error,
   busyBookId,
@@ -9,7 +11,11 @@ export default function BookList({
   onEditBook,
   onDeleteBook,
   onSelectTag,
+  onPageChange,
+  onLimitChange,
 }) {
+  const totalPages = Math.max(1, Math.ceil(totalBooks / limit));
+
   if (loading) {
     return (
       <section className="book-list-section">
@@ -43,9 +49,26 @@ export default function BookList({
 
   return (
     <section className="book-list-section">
-      <h2>
-        Books ({books.length} of {totalBooks})
-      </h2>
+      <div className="book-list-header">
+        <h2>
+          Books (Showing {books.length} of {totalBooks})
+        </h2>
+
+        <div className="page-size-control">
+          <label htmlFor="page-limit-select">Per page:</label>
+          <select
+            id="page-limit-select"
+            value={String(limit)}
+            onChange={(e) => onLimitChange(Number(e.target.value))}
+          >
+            <option value="3">3</option>
+            <option value="6">6</option>
+            <option value="12">12</option>
+            <option value="24">24</option>
+          </select>
+        </div>
+      </div>
+
       <div className="book-grid">
         {books.map((book) => {
           const isBusy = busyBookId === book.id;
@@ -136,6 +159,30 @@ export default function BookList({
             </article>
           );
         })}
+      </div>
+
+      <div className="pagination-bar">
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => onPageChange(page - 1)}
+          disabled={page <= 1}
+        >
+          ← Previous
+        </button>
+
+        <span className="page-info">
+          Page <strong>{page}</strong> of <strong>{totalPages}</strong>
+        </span>
+
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => onPageChange(page + 1)}
+          disabled={page >= totalPages}
+        >
+          Next →
+        </button>
       </div>
     </section>
   );

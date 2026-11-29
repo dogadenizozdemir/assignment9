@@ -184,7 +184,12 @@ export default function App() {
       if (editingBook && editingBook.id === id) {
         setEditingBook(null);
       }
-      await Promise.all([reloadCurrentList(), loadStats()]);
+      if (books.length === 1 && filters.page > 1) {
+        setFilters((prev) => ({ ...prev, page: prev.page - 1 }));
+        await loadStats();
+      } else {
+        await Promise.all([reloadCurrentList(), loadStats()]);
+      }
     } catch (err) {
       setActionError(err.message || "Failed to delete book");
     } finally {
@@ -234,6 +239,8 @@ export default function App() {
         <BookList
           books={books}
           totalBooks={totalBooks}
+          page={filters.page}
+          limit={filters.limit}
           loading={loadingBooks}
           error={listError}
           busyBookId={busyBookId}
