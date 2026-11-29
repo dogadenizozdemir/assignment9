@@ -31,3 +31,13 @@ assignment9/
         ├── toJSON.js            # Shared transform (_id -> id, strips __v)
         ├── Author.js            # Author schema & validation
         └── Book.js              # Book schema, cross-field rules & unique index
+
+        ---
+
+## Architecture & Design Notes
+
+* **Schema Validation & Update Lifecycle:** Mongoose enforces field constraints (`minlength`, `maxlength`, `enum`, custom array tag limits, and cross-field validation ensuring `rating` is only set when `read` is `true`). `PUT` and `PATCH` routes load the document first (`findById`), apply changes, and call `.save()` so all cross-field validators execute consistently.
+* **Referential Integrity & `populate()`:** Each `Book` stores an `ObjectId` reference to an `Author` document. Read endpoints populate `author` with `{ id, name }`, while `DELETE /api/authors/:id` checks `Book.countDocuments({ author })` and returns `409 Conflict` if books still reference that author.
+* **Case-Insensitive Uniqueness:** A compound unique index on `{ title, author }` with English strength-2 collation prevents duplicate books by the same author regardless of casing, and the centralized error handler translates MongoDB duplicate-key error `11000` into HTTP `409 Conflict`.
+* **Live Statistics & Pagination:** `GET /api/stats` computes totals, read/unread counts, average rating, and per-genre counts directly from MongoDB via an aggregation pipeline (`$facet` + `$group`) rather than storing stale counters. `GET /api/books` runs the paginated query and `countDocuments` concurrently with `Promise.all` and exposes the total via `X-Total-Count`.
+* **Persistence Across Restarts:** Replacing Lab 9's in-memory arrays with MongoDB ensures all authors, books, tags, and ratings survive backend restarts and redeploys.
