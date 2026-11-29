@@ -7,7 +7,13 @@ import {
   patchBook,
   updateBook,
 } from "./api/books.js";
+import {
+  createAuthor,
+  deleteAuthor,
+  fetchAuthors,
+} from "./api/authors.js";
 import StatsPanel from "./components/StatsPanel.jsx";
+import AuthorPanel from "./components/AuthorPanel.jsx";
 import FilterBar from "./components/FilterBar.jsx";
 import BookForm from "./components/BookForm.jsx";
 import BookList from "./components/BookList.jsx";
@@ -17,12 +23,17 @@ const DEFAULT_FILTERS = {
   q: "",
   genre: "all",
   read: "all",
-  sort: "id",
+  author: "all",
+  sort: "createdAt",
   order: "asc",
+  limit: 6,
+  page: 1,
 };
 
 export default function App() {
   const [books, setBooks] = useState([]);
+  const [totalBooks, setTotalBooks] = useState(0);
+  const [authors, setAuthors] = useState([]);
   const [stats, setStats] = useState(null);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
 
@@ -46,9 +57,19 @@ export default function App() {
     }
   }, []);
 
+  const loadAuthors = useCallback(async () => {
+    try {
+      const data = await fetchAuthors();
+      setAuthors(Array.isArray(data) ? data : []);
+    } catch {
+      // Keep previous authors list if refresh fails
+    }
+  }, []);
+
   const reloadCurrentList = useCallback(async () => {
-    const data = await fetchBooks(filters);
-    setBooks([...data]);
+    const { books: fetchedBooks, totalCount } = await fetchBooks(filters);
+    setBooks(fetchedBooks);
+    setTotalBooks(totalCount);
     setListError("");
   }, [filters]);
 
@@ -58,8 +79,9 @@ export default function App() {
     setListError("");
 
     fetchBooks(filters, controller.signal)
-      .then((data) => {
-        setBooks([...data]);
+      .then(({ books: fetchedBooks, totalCount }) => {
+        setBooks(fetchedBooks);
+        setTotalBooks(totalCount);
         setLoadingBooks(false);
       })
       .catch((err) => {
@@ -77,17 +99,32 @@ export default function App() {
 
   useEffect(() => {
     loadStats();
-  }, [loadStats]);
+    loadAuthors();
+  }, [loadStats, loadAuthors]);
 
   function handleFilterChange(field, value) {
     setFilters((prev) => ({
       ...prev,
       [field]: value,
+      page: field === "page" ? value : 1,
     }));
   }
 
   function handleResetFilters() {
     setFilters(DEFAULT_FILTERS);
+  }
+
+  async function handleCreateAuthor(payload) {
+    await createAuthor(payload);
+    await loadAuthors();
+  }
+
+  async function handleDeleteAuthor(authorId) {
+    await deleteAuthor(authorId);
+    if (filters.author === authorId) {
+      setFilters((prev) => ({ ...prev, author: "all", page: 1 }));
+    }
+    await loadAuthors();
   }
 
   async function handleFormSubmit(payload) {
@@ -159,15 +196,22 @@ export default function App() {
       <header className="app-header">
         <h1>Reading List</h1>
         <p className="subtitle">
-          Track your books, filter by genre or status, and rate what you have read.
+          Track your books, manage authors, filter by tags or genre, and rate what you have read.
         </p>
       </header>
 
       <main className="app-main">
         <StatsPanel stats={stats} loading={loadingStats} />
 
+        <AuthorPanel
+          authors={authors}
+          onCreateAuthor={handleCreateAuthor}
+          onDeleteAuthor={handleDeleteAuthor}
+        />
+
         <BookForm
           key={editingBook ? `edit-${editingBook.id}` : "create-new"}
+          authors={authors}
           editingBook={editingBook}
           onSubmit={handleFormSubmit}
           onCancelEdit={() => setEditingBook(null)}
@@ -181,12 +225,14 @@ export default function App() {
 
         <FilterBar
           filters={filters}
+          authors={authors}
           onFilterChange={handleFilterChange}
           onReset={handleResetFilters}
         />
 
         <BookList
           books={books}
+          totalBooks={totalBooks}
           loading={loadingBooks}
           error={listError}
           busyBookId={busyBookId}

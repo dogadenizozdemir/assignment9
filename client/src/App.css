@@ -316,3 +316,44 @@ button:disabled {
   font-size: 0.92rem;
   margin: 0;
 }
+
+/* Author Panel */
+.author-form {
+  display: grid;
+  grid-template-columns: 2fr 1fr auto;
+  gap: 0.8rem;
+  align-items: end;
+  margin-bottom: 1rem;
+}
+
+.author-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.author-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: #f3f4f6;
+  border: 1px solid #d1d5db;
+  border-radius: 999px;
+  padding: 0.3rem 0.65rem 0.3rem 0.8rem;
+  font-size: 0.85rem;
+  color: #1f2937;
+}
+
+.author-chip-delete {
+  background: transparent;
+  border: none;
+  color: #991b1b;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0.1rem 0.3rem;
+  border-radius: 999px;
+}
+
+.author-chip-delete:hover:not(:disabled) {
+  background: #fee2e2;
+}

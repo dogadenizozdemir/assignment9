@@ -1,5 +1,6 @@
 export default function BookList({
   books,
+  totalBooks,
   loading,
   error,
   busyBookId,
@@ -41,10 +42,16 @@ export default function BookList({
 
   return (
     <section className="book-list-section">
-      <h2>Books ({books.length})</h2>
+      <h2>
+        Books ({books.length} of {totalBooks})
+      </h2>
       <div className="book-grid">
         {books.map((book) => {
           const isBusy = busyBookId === book.id;
+          const authorName =
+            typeof book.author === "object" && book.author !== null
+              ? book.author.name
+              : "Unknown Author";
 
           return (
             <article key={book.id} className="book-card">
@@ -52,7 +59,7 @@ export default function BookList({
                 <div>
                   <h3 className="book-title">{book.title}</h3>
                   <p className="book-meta">
-                    {book.author} · {book.year}
+                    {authorName} · {book.year}
                   </p>
                 </div>
                 <span className="genre-tag">{book.genre}</span>

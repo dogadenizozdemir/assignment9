@@ -18,12 +18,18 @@ const INITIAL_FORM = {
   rating: "",
 };
 
-export default function BookForm({ editingBook, onSubmit, onCancelEdit }) {
+function getAuthorId(authorField) {
+  if (!authorField) return "";
+  if (typeof authorField === "object") return authorField.id || "";
+  return String(authorField);
+}
+
+export default function BookForm({ authors, editingBook, onSubmit, onCancelEdit }) {
   const [formData, setFormData] = useState(() =>
     editingBook
       ? {
           title: editingBook.title,
-          author: editingBook.author,
+          author: getAuthorId(editingBook.author),
           year: String(editingBook.year),
           genre: editingBook.genre,
           read: editingBook.read,
@@ -74,7 +80,11 @@ export default function BookForm({ editingBook, onSubmit, onCancelEdit }) {
         setFormData(INITIAL_FORM);
       }
     } catch (err) {
-      setError(err.message || "Failed to save book");
+      const detailText =
+        Array.isArray(err.details) && err.details.length > 0
+          ? `${err.message}: ${err.details.join(" • ")}`
+          : err.message || "Failed to save book";
+      setError(detailText);
     } finally {
       setSubmitting(false);
     }
@@ -82,7 +92,7 @@ export default function BookForm({ editingBook, onSubmit, onCancelEdit }) {
 
   return (
     <section className="book-form-section">
-      <h2>{editingBook ? `Edit Book #${editingBook.id}` : "Add a New Book"}</h2>
+      <h2>{editingBook ? `Edit Book: ${editingBook.title}` : "Add a New Book"}</h2>
 
       {error && (
         <div className="error-banner" role="alert">
@@ -106,14 +116,19 @@ export default function BookForm({ editingBook, onSubmit, onCancelEdit }) {
 
           <div className="form-group">
             <label htmlFor="book-author">Author</label>
-            <input
+            <select
               id="book-author"
               name="author"
-              type="text"
-              placeholder="e.g. William Gibson"
               value={formData.author}
               onChange={handleChange}
-            />
+            >
+              <option value="">Select an author...</option>
+              {authors.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 

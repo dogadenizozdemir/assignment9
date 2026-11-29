@@ -8,25 +8,42 @@ const GENRE_OPTIONS = [
   { value: "other", label: "Other" },
 ];
 
-export default function FilterBar({ filters, onFilterChange, onReset }) {
+export default function FilterBar({ filters, authors, onFilterChange, onReset }) {
   const hasActiveFilters =
     filters.q !== "" ||
     filters.genre !== "all" ||
     filters.read !== "all" ||
-    filters.sort !== "id" ||
+    filters.author !== "all" ||
+    filters.sort !== "createdAt" ||
     filters.order !== "asc";
 
   return (
     <section className="filter-bar">
       <div className="filter-group">
-        <label htmlFor="search-input">Search</label>
+        <label htmlFor="search-input">Search Title</label>
         <input
           id="search-input"
           type="text"
-          placeholder="Search by title or author..."
+          placeholder="Search by title..."
           value={filters.q}
           onChange={(e) => onFilterChange("q", e.target.value)}
         />
+      </div>
+
+      <div className="filter-group">
+        <label htmlFor="author-select">Author</label>
+        <select
+          id="author-select"
+          value={filters.author}
+          onChange={(e) => onFilterChange("author", e.target.value)}
+        >
+          <option value="all">All Authors</option>
+          {authors.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="filter-group">
@@ -64,9 +81,8 @@ export default function FilterBar({ filters, onFilterChange, onReset }) {
           value={filters.sort}
           onChange={(e) => onFilterChange("sort", e.target.value)}
         >
-          <option value="id">Default (ID)</option>
+          <option value="createdAt">Date Added</option>
           <option value="title">Title</option>
-          <option value="author">Author</option>
           <option value="year">Year</option>
           <option value="rating">Rating</option>
         </select>
