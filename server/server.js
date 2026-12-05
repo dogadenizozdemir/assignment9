@@ -9,6 +9,7 @@ import { User } from "./models/User.js";
 import { HttpError, errorHandler } from "./errors.js";
 import { requestLogger } from "./middleware/logger.js";
 import { requireAuth } from "./middleware/auth.js";
+import { validateId } from "./middleware/validateId.js";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -98,10 +99,12 @@ app.post("/api/auth/login", async (req, res, next) => {
   }
 });
 
-// 3. Authenticated user profile route
+// 3. Prefix-level authentication guards
 app.get("/api/auth/me", requireAuth, (req, res) => {
   return res.status(200).json(req.user);
 });
+app.use("/api/books", requireAuth);
+app.use("/api/stats", requireAuth);
 
 // --- Authors Routes ---
 app.get("/api/authors", async (_req, res, next) => {
@@ -113,13 +116,9 @@ app.get("/api/authors", async (_req, res, next) => {
   }
 });
 
-app.get("/api/authors/:id", async (req, res, next) => {
+app.get("/api/authors/:id", validateId, async (req, res, next) => {
   try {
-    const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      throw new HttpError(400, "Invalid author id");
-    }
-    const author = await Author.findById(id);
+    const author = await Author.findById(req.params.id);
     if (!author) {
       throw new HttpError(404, "Author not found");
     }
@@ -143,13 +142,9 @@ app.post("/api/authors", async (req, res, next) => {
   }
 });
 
-app.patch("/api/authors/:id", async (req, res, next) => {
+app.patch("/api/authors/:id", validateId, async (req, res, next) => {
   try {
-    const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      throw new HttpError(400, "Invalid author id");
-    }
-    const author = await Author.findById(id);
+    const author = await Author.findById(req.params.id);
     if (!author) {
       throw new HttpError(404, "Author not found");
     }
@@ -165,18 +160,14 @@ app.patch("/api/authors/:id", async (req, res, next) => {
   }
 });
 
-app.delete("/api/authors/:id", async (req, res, next) => {
+app.delete("/api/authors/:id", validateId, async (req, res, next) => {
   try {
-    const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      throw new HttpError(400, "Invalid author id");
-    }
-    const author = await Author.findById(id);
+    const author = await Author.findById(req.params.id);
     if (!author) {
       throw new HttpError(404, "Author not found");
     }
 
-    const bookCount = await Book.countDocuments({ author: id });
+    const bookCount = await Book.countDocuments({ author: req.params.id });
     if (bookCount > 0) {
       throw new HttpError(409, "Cannot delete an author who still has books");
     }
@@ -188,9 +179,9 @@ app.delete("/api/authors/:id", async (req, res, next) => {
   }
 });
 
-// --- Books Routes ---
-function buildBookFilter(query) {
-  const filter = {};
+// --- Books Routes (Owner-Scoped) ---
+function buildBookFilter(query, ownerId) {
+  const filter = { owner: ownerId };
 
   if (query.genre) {
     filter.genre = String(query.genre).trim().toLowerCase();
@@ -225,7 +216,7 @@ function buildBookFilter(query) {
 
 app.get("/api/books", async (req, res, next) => {
   try {
-    const filter = buildBookFilter(req.query);
+    const filter = buildBookFilter(req.query, req.user._id);
 
     const allowedSortFields = ["createdAt", "title", "year", "rating"];
     const sortField = allowedSortFields.includes(req.query.sort)
@@ -257,13 +248,13 @@ app.get("/api/books", async (req, res, next) => {
   }
 });
 
-app.get("/api/books/:id", async (req, res, next) => {
+app.get("/api/books/:id", validateId, async (req, res, next) => {
   try {
-    const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      throw new HttpError(400, "Invalid book id");
-    }
-    const book = await Book.findById(id).populate("author", "name");
+    const book = await Book.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    }).populate("author", "name");
+
     if (!book) {
       throw new HttpError(404, "Book not found");
     }
@@ -285,9 +276,11 @@ app.post("/api/books", async (req, res, next) => {
       throw new HttpError(400, "Referenced author does not exist");
     }
 
+    // Owner is always set from the authenticated user; any owner field in req.body is ignored
     const book = await Book.create({
       title,
       author,
+      owner: req.user._id,
       year,
       genre,
       tags,
@@ -303,13 +296,12 @@ app.post("/api/books", async (req, res, next) => {
   }
 });
 
-app.put("/api/books/:id", async (req, res, next) => {
+app.put("/api/books/:id", validateId, async (req, res, next) => {
   try {
-    const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      throw new HttpError(400, "Invalid book id");
-    }
-    const book = await Book.findById(id);
+    const book = await Book.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
     if (!book) {
       throw new HttpError(404, "Book not found");
     }
@@ -339,13 +331,12 @@ app.put("/api/books/:id", async (req, res, next) => {
   }
 });
 
-app.patch("/api/books/:id", async (req, res, next) => {
+app.patch("/api/books/:id", validateId, async (req, res, next) => {
   try {
-    const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      throw new HttpError(400, "Invalid book id");
-    }
-    const book = await Book.findById(id);
+    const book = await Book.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
     if (!book) {
       throw new HttpError(404, "Book not found");
     }
@@ -376,13 +367,12 @@ app.patch("/api/books/:id", async (req, res, next) => {
   }
 });
 
-app.delete("/api/books/:id", async (req, res, next) => {
+app.delete("/api/books/:id", validateId, async (req, res, next) => {
   try {
-    const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      throw new HttpError(400, "Invalid book id");
-    }
-    const deleted = await Book.findByIdAndDelete(id);
+    const deleted = await Book.findOneAndDelete({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
     if (!deleted) {
       throw new HttpError(404, "Book not found");
     }
@@ -392,10 +382,13 @@ app.delete("/api/books/:id", async (req, res, next) => {
   }
 });
 
-// --- Statistics Route ---
-app.get("/api/stats", async (_req, res, next) => {
+// --- Statistics Route (Owner-Scoped) ---
+app.get("/api/stats", async (req, res, next) => {
   try {
     const [result] = await Book.aggregate([
+      {
+        $match: { owner: req.user._id },
+      },
       {
         $facet: {
           summary: [
