@@ -1,24 +1,25 @@
 import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
-import Author from "./models/Author.js";
-import Book, { ALLOWED_GENRES } from "./models/Book.js";
-import {
-  HttpError,
-  assertValidObjectId,
-  handleRouteError,
-} from "./errors.js";
-
-const PORT = Number(process.env.PORT) || 3000;
-const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
-const MONGODB_URI =
-  process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/readinglist";
-
-const ALLOWED_SORT_FIELDS = ["title", "year", "rating", "createdAt"];
-const ALLOWED_ORDERS = ["asc", "desc"];
+import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
+import { Author } from "./models/Author.js";
+import { Book } from "./models/Book.js";
+import { User } from "./models/User.js";
+import { HttpError, errorHandler } from "./errors.js";
+import { requestLogger } from "./middleware/logger.js";
+import { requireAuth } from "./middleware/auth.js";
 
 const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
 
+// Valid 60-char cost-12 bcrypt hash used when an email does not exist so login timing stays uniform
+const DUMMY_PASSWORD_HASH =
+  "$2b$12$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234";
+
+// 1. Core middleware (registered before routes so preflight OPTIONS never requires a token)
+app.use(requestLogger);
 app.use(
   cors({
     origin: CLIENT_ORIGIN,
@@ -27,114 +28,155 @@ app.use(
 );
 app.use(express.json());
 
-function ensureJsonObject(body) {
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    throw new HttpError(400, "Request body must be a JSON object");
-  }
-}
+// 2. Public authentication routes
+app.post("/api/auth/register", async (req, res, next) => {
+  try {
+    const { email, password } = req.body ?? {};
+    if (typeof email !== "string" || typeof password !== "string") {
+      throw new HttpError(400, "Email and password must be strings");
+    }
+    if (password.length < 8) {
+      throw new HttpError(400, "Password must be at least 8 characters long");
+    }
+    if (Buffer.byteLength(password, "utf8") > 72) {
+      throw new HttpError(
+        400,
+        "Password must be at most 72 bytes (bcrypt truncates inputs beyond 72 bytes)"
+      );
+    }
 
-function escapeRegex(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+    const passwordHash = await bcrypt.hash(password, 12);
 
-async function ensureAuthorExists(authorId) {
-  if (authorId === undefined || authorId === null || authorId === "") {
-    return;
-  }
-  if (!mongoose.isValidObjectId(authorId)) {
-    throw new HttpError(400, "Invalid author id");
-  }
-  const exists = await Author.exists({ _id: authorId });
-  if (!exists) {
-    throw new HttpError(400, "Author does not exist");
-  }
-}
+    // Ignore any role or unexpected fields from req.body; registration always creates a normal user
+    const user = await User.create({
+      email,
+      passwordHash,
+      role: "user",
+    });
 
-function parsePositiveInt(rawValue, paramName, max = Infinity) {
-  if (typeof rawValue !== "string" || !/^\d+$/.test(rawValue)) {
-    throw new HttpError(400, `Invalid ${paramName} parameter`);
+    return res.status(201).json(user);
+  } catch (err) {
+    return next(err);
   }
-  const parsed = Number(rawValue);
-  if (parsed < 1 || parsed > max) {
-    throw new HttpError(400, `Invalid ${paramName} parameter`);
+});
+
+app.post("/api/auth/login", async (req, res, next) => {
+  try {
+    const { email, password } = req.body ?? {};
+    if (typeof email !== "string" || typeof password !== "string") {
+      throw new HttpError(400, "Email and password must be strings");
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !password) {
+      throw new HttpError(400, "Email and password are required");
+    }
+
+    const user = await User.findOne({ email: normalizedEmail }).select("+passwordHash");
+    const hashToCompare = user ? user.passwordHash : DUMMY_PASSWORD_HASH;
+    const passwordMatches = await bcrypt.compare(password, hashToCompare);
+
+    if (!user || !passwordMatches) {
+      throw new HttpError(401, "Invalid email or password");
+    }
+
+    const token = jwt.sign(
+      { sub: user.id, role: user.role },
+      process.env.JWT_SECRET,
+      {
+        algorithm: "HS256",
+        expiresIn: process.env.JWT_EXPIRES_IN || "1h",
+      }
+    );
+
+    return res.status(200).json({
+      token,
+      user,
+    });
+  } catch (err) {
+    return next(err);
   }
-  return parsed;
-}
+});
 
-// ==================== AUTHORS ROUTES ====================
+// 3. Authenticated user profile route
+app.get("/api/auth/me", requireAuth, (req, res) => {
+  return res.status(200).json(req.user);
+});
 
-// GET /api/authors - All authors sorted by name
+// --- Authors Routes ---
 app.get("/api/authors", async (_req, res, next) => {
   try {
     const authors = await Author.find().sort({ name: 1 });
-    return res.status(200).json(authors);
+    return res.json(authors);
   } catch (err) {
-    return handleRouteError(err, res, next);
+    return next(err);
   }
 });
 
-// GET /api/authors/:id - Single author
 app.get("/api/authors/:id", async (req, res, next) => {
   try {
-    assertValidObjectId(req.params.id, "author id");
-    const author = await Author.findById(req.params.id);
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      throw new HttpError(400, "Invalid author id");
+    }
+    const author = await Author.findById(id);
     if (!author) {
       throw new HttpError(404, "Author not found");
     }
-    return res.status(200).json(author);
+    return res.json(author);
   } catch (err) {
-    return handleRouteError(err, res, next);
+    return next(err);
   }
 });
 
-// POST /api/authors - Create a new author
 app.post("/api/authors", async (req, res, next) => {
   try {
-    ensureJsonObject(req.body);
-    const { id: _ignoredId, _id: _ignoredMongoId, ...payload } = req.body;
-
-    const author = await Author.create(payload);
-    return res
-      .status(201)
-      .location(`/api/authors/${author.id}`)
-      .json(author);
+    const { name, born } = req.body ?? {};
+    const author = await Author.create({
+      name,
+      born: born === undefined || born === "" ? null : born,
+    });
+    res.set("Location", `/api/authors/${author.id}`);
+    return res.status(201).json(author);
   } catch (err) {
-    return handleRouteError(err, res, next);
+    return next(err);
   }
 });
 
-// PATCH /api/authors/:id - Partially update an author
 app.patch("/api/authors/:id", async (req, res, next) => {
   try {
-    assertValidObjectId(req.params.id, "author id");
-    ensureJsonObject(req.body);
-
-    const author = await Author.findById(req.params.id);
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      throw new HttpError(400, "Invalid author id");
+    }
+    const author = await Author.findById(id);
     if (!author) {
       throw new HttpError(404, "Author not found");
     }
 
-    const { id: _ignoredId, _id: _ignoredMongoId, ...updates } = req.body;
-    author.set(updates);
-    await author.save();
+    const { name, born } = req.body ?? {};
+    if (name !== undefined) author.name = name;
+    if (born !== undefined) author.born = born === "" ? null : born;
 
-    return res.status(200).json(author);
+    await author.save();
+    return res.json(author);
   } catch (err) {
-    return handleRouteError(err, res, next);
+    return next(err);
   }
 });
 
-// DELETE /api/authors/:id - Delete an author who has no books
 app.delete("/api/authors/:id", async (req, res, next) => {
   try {
-    assertValidObjectId(req.params.id, "author id");
-
-    const author = await Author.findById(req.params.id);
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      throw new HttpError(400, "Invalid author id");
+    }
+    const author = await Author.findById(id);
     if (!author) {
       throw new HttpError(404, "Author not found");
     }
 
-    const bookCount = await Book.countDocuments({ author: author._id });
+    const bookCount = await Book.countDocuments({ author: id });
     if (bookCount > 0) {
       throw new HttpError(409, "Cannot delete an author who still has books");
     }
@@ -142,226 +184,221 @@ app.delete("/api/authors/:id", async (req, res, next) => {
     await author.deleteOne();
     return res.status(204).end();
   } catch (err) {
-    return handleRouteError(err, res, next);
+    return next(err);
   }
 });
 
-// ==================== BOOKS ROUTES ====================
+// --- Books Routes ---
+function buildBookFilter(query) {
+  const filter = {};
 
-// GET /api/books - List books with filtering, sorting, and paging
+  if (query.genre) {
+    filter.genre = String(query.genre).trim().toLowerCase();
+  }
+
+  if (query.read === "true") {
+    filter.read = true;
+  } else if (query.read === "false") {
+    filter.read = false;
+  }
+
+  if (query.author) {
+    if (!mongoose.isValidObjectId(query.author)) {
+      throw new HttpError(400, "Invalid author filter id");
+    }
+    filter.author = query.author;
+  }
+
+  if (query.tag) {
+    filter.tags = String(query.tag).trim().toLowerCase();
+  }
+
+  if (query.q && String(query.q).trim() !== "") {
+    const escaped = String(query.q)
+      .trim()
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    filter.title = { $regex: escaped, $options: "i" };
+  }
+
+  return filter;
+}
+
 app.get("/api/books", async (req, res, next) => {
   try {
-    for (const [key, value] of Object.entries(req.query)) {
-      if (Array.isArray(value)) {
-        throw new HttpError(400, `Repeated query parameter: ${key}`);
-      }
-    }
+    const filter = buildBookFilter(req.query);
 
-    const {
-      genre,
-      read,
-      author,
-      tag,
-      q,
-      sort = "createdAt",
-      order = "asc",
-      limit: rawLimit,
-      page: rawPage,
-    } = req.query;
+    const allowedSortFields = ["createdAt", "title", "year", "rating"];
+    const sortField = allowedSortFields.includes(req.query.sort)
+      ? req.query.sort
+      : "createdAt";
+    const sortOrder = req.query.order === "asc" ? 1 : -1;
 
-    const filter = {};
-
-    if (genre !== undefined) {
-      if (!ALLOWED_GENRES.includes(genre)) {
-        throw new HttpError(400, "Invalid genre query parameter");
-      }
-      filter.genre = genre;
-    }
-
-    if (read !== undefined) {
-      if (read !== "true" && read !== "false") {
-        throw new HttpError(400, "Invalid read query parameter");
-      }
-      filter.read = read === "true";
-    }
-
-    if (author !== undefined) {
-      assertValidObjectId(author, "author query parameter");
-      filter.author = author;
-    }
-
-    if (tag !== undefined) {
-      const normalizedTag = tag.trim().toLowerCase();
-      if (!normalizedTag) {
-        throw new HttpError(400, "Invalid tag query parameter");
-      }
-      filter.tags = normalizedTag;
-    }
-
-    if (q !== undefined) {
-      const trimmedQuery = q.trim();
-      if (trimmedQuery.length > 0) {
-        filter.title = {
-          $regex: escapeRegex(trimmedQuery),
-          $options: "i",
-        };
-      }
-    }
-
-    if (!ALLOWED_SORT_FIELDS.includes(sort)) {
-      throw new HttpError(400, "Invalid sort query parameter");
-    }
-
-    if (!ALLOWED_ORDERS.includes(order)) {
-      throw new HttpError(400, "Invalid order query parameter");
-    }
-
+    const rawLimit = Number.parseInt(req.query.limit, 10);
     const limit =
-      rawLimit !== undefined ? parsePositiveInt(rawLimit, "limit", 50) : 10;
-    const page =
-      rawPage !== undefined ? parsePositiveInt(rawPage, "page") : 1;
+      Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 50) : 10;
 
-    const direction = order === "desc" ? -1 : 1;
+    const rawPage = Number.parseInt(req.query.page, 10);
+    const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
     const skip = (page - 1) * limit;
 
     const [books, totalCount] = await Promise.all([
       Book.find(filter)
-        .sort({ [sort]: direction, _id: 1 })
+        .populate("author", "name")
+        .sort({ [sortField]: sortOrder, _id: 1 })
         .skip(skip)
-        .limit(limit)
-        .populate("author", "name"),
+        .limit(limit),
       Book.countDocuments(filter),
     ]);
 
     res.set("X-Total-Count", String(totalCount));
-    return res.status(200).json(books);
+    return res.json(books);
   } catch (err) {
-    return handleRouteError(err, res, next);
+    return next(err);
   }
 });
 
-// GET /api/books/:id - Single book with populated author
 app.get("/api/books/:id", async (req, res, next) => {
   try {
-    assertValidObjectId(req.params.id, "book id");
-
-    const book = await Book.findById(req.params.id).populate("author", "name");
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      throw new HttpError(400, "Invalid book id");
+    }
+    const book = await Book.findById(id).populate("author", "name");
     if (!book) {
       throw new HttpError(404, "Book not found");
     }
-
-    return res.status(200).json(book);
+    return res.json(book);
   } catch (err) {
-    return handleRouteError(err, res, next);
+    return next(err);
   }
 });
 
-// POST /api/books - Create a new book
 app.post("/api/books", async (req, res, next) => {
   try {
-    ensureJsonObject(req.body);
-    const { id: _ignoredId, _id: _ignoredMongoId, ...payload } = req.body;
+    const { title, author, year, genre, tags, read, rating } = req.body ?? {};
+    if (!author || !mongoose.isValidObjectId(author)) {
+      throw new HttpError(400, "A valid author id is required");
+    }
 
-    await ensureAuthorExists(payload.author);
+    const authorExists = await Author.exists({ _id: author });
+    if (!authorExists) {
+      throw new HttpError(400, "Referenced author does not exist");
+    }
 
-    const book = await Book.create(payload);
+    const book = await Book.create({
+      title,
+      author,
+      year,
+      genre,
+      tags,
+      read,
+      rating: rating === undefined ? null : rating,
+    });
+
     await book.populate("author", "name");
-
-    return res
-      .status(201)
-      .location(`/api/books/${book.id}`)
-      .json(book);
+    res.set("Location", `/api/books/${book.id}`);
+    return res.status(201).json(book);
   } catch (err) {
-    return handleRouteError(err, res, next);
+    return next(err);
   }
 });
 
-// PUT /api/books/:id - Replace a book with a complete body
 app.put("/api/books/:id", async (req, res, next) => {
   try {
-    assertValidObjectId(req.params.id, "book id");
-    ensureJsonObject(req.body);
-
-    const book = await Book.findById(req.params.id);
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      throw new HttpError(400, "Invalid book id");
+    }
+    const book = await Book.findById(id);
     if (!book) {
       throw new HttpError(404, "Book not found");
     }
 
-    await ensureAuthorExists(req.body.author);
+    const { title, author, year, genre, tags, read, rating } = req.body ?? {};
+    if (!author || !mongoose.isValidObjectId(author)) {
+      throw new HttpError(400, "A valid author id is required");
+    }
+    const authorExists = await Author.exists({ _id: author });
+    if (!authorExists) {
+      throw new HttpError(400, "Referenced author does not exist");
+    }
 
-    book.title = req.body.title;
-    book.author = req.body.author;
-    book.year = req.body.year;
-    book.genre = req.body.genre !== undefined ? req.body.genre : "other";
-    book.read = req.body.read !== undefined ? req.body.read : false;
-    book.rating = req.body.rating !== undefined ? req.body.rating : null;
-    book.tags = req.body.tags !== undefined ? req.body.tags : [];
+    book.title = title;
+    book.author = author;
+    book.year = year;
+    book.genre = genre !== undefined ? genre : "other";
+    book.tags = tags !== undefined ? tags : [];
+    book.read = read !== undefined ? read : false;
+    book.rating = rating !== undefined ? rating : null;
 
     await book.save();
     await book.populate("author", "name");
-
-    return res.status(200).json(book);
+    return res.json(book);
   } catch (err) {
-    return handleRouteError(err, res, next);
+    return next(err);
   }
 });
 
-// PATCH /api/books/:id - Partially update a book
 app.patch("/api/books/:id", async (req, res, next) => {
   try {
-    assertValidObjectId(req.params.id, "book id");
-    ensureJsonObject(req.body);
-
-    const book = await Book.findById(req.params.id);
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      throw new HttpError(400, "Invalid book id");
+    }
+    const book = await Book.findById(id);
     if (!book) {
       throw new HttpError(404, "Book not found");
     }
 
-    if (req.body.author !== undefined) {
-      await ensureAuthorExists(req.body.author);
+    const { title, author, year, genre, tags, read, rating } = req.body ?? {};
+    if (author !== undefined) {
+      if (!mongoose.isValidObjectId(author)) {
+        throw new HttpError(400, "A valid author id is required");
+      }
+      const authorExists = await Author.exists({ _id: author });
+      if (!authorExists) {
+        throw new HttpError(400, "Referenced author does not exist");
+      }
+      book.author = author;
     }
+    if (title !== undefined) book.title = title;
+    if (year !== undefined) book.year = year;
+    if (genre !== undefined) book.genre = genre;
+    if (tags !== undefined) book.tags = tags;
+    if (read !== undefined) book.read = read;
+    if (rating !== undefined) book.rating = rating;
 
-    const {
-      id: _ignoredId,
-      _id: _ignoredMongoId,
-      createdAt: _ignoredCreated,
-      updatedAt: _ignoredUpdated,
-      ...updates
-    } = req.body;
-
-    book.set(updates);
     await book.save();
     await book.populate("author", "name");
-
-    return res.status(200).json(book);
+    return res.json(book);
   } catch (err) {
-    return handleRouteError(err, res, next);
+    return next(err);
   }
 });
 
-// DELETE /api/books/:id - Delete a book
 app.delete("/api/books/:id", async (req, res, next) => {
   try {
-    assertValidObjectId(req.params.id, "book id");
-
-    const deleted = await Book.findByIdAndDelete(req.params.id);
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      throw new HttpError(400, "Invalid book id");
+    }
+    const deleted = await Book.findByIdAndDelete(id);
     if (!deleted) {
       throw new HttpError(404, "Book not found");
     }
-
     return res.status(204).end();
   } catch (err) {
-    return handleRouteError(err, res, next);
+    return next(err);
   }
-});// ==================== STATS ROUTE ====================
+});
 
-// GET /api/stats - Live reading statistics computed from MongoDB
+// --- Statistics Route ---
 app.get("/api/stats", async (_req, res, next) => {
   try {
     const [result] = await Book.aggregate([
       {
         $facet: {
-          overview: [
+          summary: [
             {
               $group: {
                 _id: null,
@@ -369,7 +406,7 @@ app.get("/api/stats", async (_req, res, next) => {
                 read: {
                   $sum: { $cond: [{ $eq: ["$read", true] }, 1, 0] },
                 },
-                averageRating: { $avg: "$rating" },
+                avgRating: { $avg: "$rating" },
               },
             },
           ],
@@ -385,23 +422,23 @@ app.get("/api/stats", async (_req, res, next) => {
       },
     ]);
 
-    const overview = result?.overview?.[0];
-    const total = overview ? overview.total : 0;
-    const read = overview ? overview.read : 0;
+    const summary = result?.summary?.[0];
+    const total = summary?.total ?? 0;
+    const read = summary?.read ?? 0;
     const unread = total - read;
     const averageRating =
-      overview && overview.averageRating !== null
-        ? Math.round(overview.averageRating * 10) / 10
+      summary?.avgRating !== null && summary?.avgRating !== undefined
+        ? Math.round(summary.avgRating * 10) / 10
         : null;
 
     const byGenre = {};
-    for (const item of result?.genres || []) {
-      if (item._id && item.count > 0) {
+    for (const item of result?.genres ?? []) {
+      if (item._id) {
         byGenre[item._id] = item.count;
       }
     }
 
-    return res.status(200).json({
+    return res.json({
       total,
       read,
       unread,
@@ -409,41 +446,44 @@ app.get("/api/stats", async (_req, res, next) => {
       byGenre,
     });
   } catch (err) {
-    return handleRouteError(err, res, next);
+    return next(err);
   }
 });
 
-// ==================== 404 & ERROR MIDDLEWARE ====================
-
-app.use("/api", (_req, res) => {
-  return res.status(404).json({ error: "Not found" });
+// 404 fallback for unknown /api routes
+app.use("/api", (_req, _res, next) => {
+  next(new HttpError(404, "API route not found"));
 });
 
-app.use((err, _req, res, _next) => {
-  if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
-    return res.status(400).json({ error: "Malformed JSON in request body" });
-  }
+// Centralized error handler
+app.use(errorHandler);
 
-  console.error("Unhandled server error:", err);
-  return res.status(500).json({ error: "Something went wrong" });
-});
-
-// ==================== DATABASE & SERVER STARTUP ====================
-
+// Startup guard: validate JWT_SECRET & connect to MongoDB before listening
 async function startServer() {
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret || jwtSecret.length < 32) {
+    console.error("Fatal: JWT_SECRET must be set and at least 32 characters long.");
+    process.exit(1);
+  }
+
+  const uri = process.env.MONGODB_URI;
+  if (!uri) {
+    console.error("Fatal: MONGODB_URI environment variable is not set.");
+    process.exit(1);
+  }
+
   try {
-    await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+    await mongoose.connect(uri);
     console.log("Connected to MongoDB");
 
-    await Author.init();
-    await Book.init();
+    await Promise.all([Author.init(), Book.init(), User.init()]);
     console.log("Database indexes initialized");
 
     app.listen(PORT, () => {
       console.log(`Server listening on http://localhost:${PORT}`);
     });
   } catch (err) {
-    console.error("Failed to connect to MongoDB:", err.message);
+    console.error("Failed to start server:", err.message);
     process.exit(1);
   }
 }
