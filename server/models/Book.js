@@ -1,9 +1,7 @@
 import mongoose from "mongoose";
 import { applyToJSON } from "./toJSON.js";
 
-const currentYear = new Date().getFullYear();
-
-export const ALLOWED_GENRES = [
+const ALLOWED_GENRES = [
   "fiction",
   "non-fiction",
   "science",
@@ -12,39 +10,70 @@ export const ALLOWED_GENRES = [
   "other",
 ];
 
+const currentYear = () => new Date().getFullYear();
+
 const bookSchema = new mongoose.Schema(
   {
     title: {
       type: String,
-      required: [true, "Book title is required"],
+      required: [true, "Title is required"],
       trim: true,
-      minlength: [1, "Book title must be at least 1 character"],
-      maxlength: [100, "Book title must be at most 100 characters"],
+      minlength: [1, "Title must be at least 1 character"],
+      maxlength: [200, "Title must be at most 200 characters"],
     },
     author: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Author",
       required: [true, "Author is required"],
     },
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: [true, "Owner is required"],
+    },
     year: {
       type: Number,
       required: [true, "Publication year is required"],
-      min: [1000, "Year must be at least 1000"],
-      max: [currentYear, `Year cannot exceed ${currentYear}`],
-      validate: {
-        validator(value) {
-          return Number.isInteger(value);
+      validate: [
+        {
+          validator: Number.isInteger,
+          message: "Publication year must be an integer",
         },
-        message: "Year must be an integer",
-      },
+        {
+          validator(value) {
+            return value >= 1450 && value <= currentYear();
+          },
+          message: `Publication year must be between 1450 and ${currentYear()}`,
+        },
+      ],
     },
     genre: {
       type: String,
+      default: "other",
+      lowercase: true,
+      trim: true,
       enum: {
         values: ALLOWED_GENRES,
         message: `Genre must be one of: ${ALLOWED_GENRES.join(", ")}`,
       },
-      default: "other",
+    },
+    tags: {
+      type: [
+        {
+          type: String,
+          trim: true,
+          lowercase: true,
+          minlength: [1, "Each tag must be at least 1 character"],
+          maxlength: [30, "Each tag must be at most 30 characters"],
+        },
+      ],
+      default: [],
+      validate: {
+        validator(arr) {
+          return Array.isArray(arr) && arr.length <= 5;
+        },
+        message: "A book can have at most 5 tags",
+      },
     },
     read: {
       type: Boolean,
@@ -53,14 +82,13 @@ const bookSchema = new mongoose.Schema(
     rating: {
       type: Number,
       default: null,
-      min: [1, "Rating must be between 1 and 5"],
-      max: [5, "Rating must be between 1 and 5"],
       validate: [
         {
           validator(value) {
-            return value === null || value === undefined || Number.isInteger(value);
+            if (value === null || value === undefined) return true;
+            return Number.isInteger(value) && value >= 1 && value <= 5;
           },
-          message: "Rating must be an integer between 1 and 5 or null",
+          message: "Rating must be an integer between 1 and 5, or null",
         },
         {
           validator(value) {
@@ -73,33 +101,14 @@ const bookSchema = new mongoose.Schema(
         },
       ],
     },
-    tags: {
-      type: [
-        {
-          type: String,
-          trim: true,
-          lowercase: true,
-          minlength: [1, "Each tag must be at least 1 character"],
-          maxlength: [20, "Each tag must be at most 20 characters"],
-        },
-      ],
-      default: [],
-      validate: {
-        validator(value) {
-          return Array.isArray(value) && value.length <= 5;
-        },
-        message: "A book can have at most 5 tags",
-      },
-    },
   },
   {
     timestamps: true,
-    strict: true,
   }
 );
 
 bookSchema.index(
-  { title: 1, author: 1 },
+  { owner: 1, title: 1, author: 1 },
   {
     unique: true,
     collation: { locale: "en", strength: 2 },
@@ -108,6 +117,4 @@ bookSchema.index(
 
 applyToJSON(bookSchema);
 
-const Book = mongoose.model("Book", bookSchema);
-
-export default Book;
+export const Book = mongoose.model("Book", bookSchema);
