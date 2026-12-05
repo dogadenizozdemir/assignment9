@@ -8,7 +8,7 @@ import { Book } from "./models/Book.js";
 import { User } from "./models/User.js";
 import { HttpError, errorHandler } from "./errors.js";
 import { requestLogger } from "./middleware/logger.js";
-import { requireAuth } from "./middleware/auth.js";
+import { requireAuth, requireRole } from "./middleware/auth.js";
 import { validateId } from "./middleware/validateId.js";
 
 const app = express();
@@ -103,10 +103,11 @@ app.post("/api/auth/login", async (req, res, next) => {
 app.get("/api/auth/me", requireAuth, (req, res) => {
   return res.status(200).json(req.user);
 });
+app.use("/api/authors", requireAuth);
 app.use("/api/books", requireAuth);
 app.use("/api/stats", requireAuth);
 
-// --- Authors Routes ---
+// --- Authors Routes (Authenticated; Update/Delete Admin-Only) ---
 app.get("/api/authors", async (_req, res, next) => {
   try {
     const authors = await Author.find().sort({ name: 1 });
@@ -142,7 +143,7 @@ app.post("/api/authors", async (req, res, next) => {
   }
 });
 
-app.patch("/api/authors/:id", validateId, async (req, res, next) => {
+app.patch("/api/authors/:id", requireRole("admin"), validateId, async (req, res, next) => {
   try {
     const author = await Author.findById(req.params.id);
     if (!author) {
@@ -160,7 +161,7 @@ app.patch("/api/authors/:id", validateId, async (req, res, next) => {
   }
 });
 
-app.delete("/api/authors/:id", validateId, async (req, res, next) => {
+app.delete("/api/authors/:id", requireRole("admin"), validateId, async (req, res, next) => {
   try {
     const author = await Author.findById(req.params.id);
     if (!author) {
