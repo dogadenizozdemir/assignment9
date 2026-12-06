@@ -1,9 +1,19 @@
 import { useState } from "react";
 
-export default function AuthorPanel({ authors, onCreateAuthor, onDeleteAuthor }) {
+export default function AuthorPanel({
+  authors,
+  isAdmin = false,
+  onCreateAuthor,
+  onUpdateAuthor,
+  onDeleteAuthor,
+}) {
   const [name, setName] = useState("");
   const [born, setBorn] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const [editingId, setEditingId] = useState(null);
+  const [editName, setEditName] = useState("");
+  const [editBorn, setEditBorn] = useState("");
   const [busyAuthorId, setBusyAuthorId] = useState(null);
   const [error, setError] = useState("");
 
@@ -32,11 +42,51 @@ export default function AuthorPanel({ authors, onCreateAuthor, onDeleteAuthor })
     }
   }
 
+  function startEditing(author) {
+    setError("");
+    setEditingId(author.id);
+    setEditName(author.name);
+    setEditBorn(author.born !== null && author.born !== undefined ? String(author.born) : "");
+  }
+
+  function cancelEditing() {
+    setEditingId(null);
+    setEditName("");
+    setEditBorn("");
+  }
+
+  async function handleUpdate(e, authorId) {
+    e.preventDefault();
+    setError("");
+    setBusyAuthorId(authorId);
+
+    const payload = {
+      name: editName,
+      born: editBorn.trim() === "" ? null : Number(editBorn),
+    };
+
+    try {
+      await onUpdateAuthor(authorId, payload);
+      cancelEditing();
+    } catch (err) {
+      const detailText =
+        Array.isArray(err.details) && err.details.length > 0
+          ? `${err.message}: ${err.details.join(" • ")}`
+          : err.message || "Failed to update author";
+      setError(detailText);
+    } finally {
+      setBusyAuthorId(null);
+    }
+  }
+
   async function handleDelete(authorId) {
     setError("");
     setBusyAuthorId(authorId);
     try {
       await onDeleteAuthor(authorId);
+      if (editingId === authorId) {
+        cancelEditing();
+      }
     } catch (err) {
       setError(err.message || "Failed to delete author");
     } finally {
@@ -88,23 +138,75 @@ export default function AuthorPanel({ authors, onCreateAuthor, onDeleteAuthor })
         <p className="status-message">No authors yet. Add one above.</p>
       ) : (
         <div className="author-chips">
-          {authors.map((author) => (
-            <div key={author.id} className="author-chip">
-              <span>
-                <strong>{author.name}</strong>
-                {author.born ? ` (b. ${author.born})` : ""}
-              </span>
-              <button
-                type="button"
-                className="author-chip-delete"
-                onClick={() => handleDelete(author.id)}
-                disabled={busyAuthorId === author.id}
-                title={`Delete ${author.name}`}
+          {authors.map((author) =>
+            isAdmin && editingId === author.id ? (
+              <form
+                key={author.id}
+                className="author-chip author-chip-editing"
+                onSubmit={(e) => handleUpdate(e, author.id)}
               >
-                {busyAuthorId === author.id ? "..." : "×"}
-              </button>
-            </div>
-          ))}
+                <input
+                  type="text"
+                  aria-label="Edit author name"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  disabled={busyAuthorId === author.id}
+                />
+                <input
+                  type="number"
+                  aria-label="Edit author birth year"
+                  placeholder="Year"
+                  value={editBorn}
+                  onChange={(e) => setEditBorn(e.target.value)}
+                  disabled={busyAuthorId === author.id}
+                />
+                <button
+                  type="submit"
+                  className="btn-small"
+                  disabled={busyAuthorId === author.id}
+                >
+                  {busyAuthorId === author.id ? "..." : "Save"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-small"
+                  onClick={cancelEditing}
+                  disabled={busyAuthorId === author.id}
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <div key={author.id} className="author-chip">
+                <span>
+                  <strong>{author.name}</strong>
+                  {author.born ? ` (b. ${author.born})` : ""}
+                </span>
+                {isAdmin && (
+                  <span className="author-chip-actions">
+                    <button
+                      type="button"
+                      className="author-chip-edit"
+                      onClick={() => startEditing(author)}
+                      disabled={busyAuthorId === author.id}
+                      title={`Edit ${author.name}`}
+                    >
+                      ✎
+                    </button>
+                    <button
+                      type="button"
+                      className="author-chip-delete"
+                      onClick={() => handleDelete(author.id)}
+                      disabled={busyAuthorId === author.id}
+                      title={`Delete ${author.name}`}
+                    >
+                      {busyAuthorId === author.id ? "..." : "×"}
+                    </button>
+                  </span>
+                )}
+              </div>
+            )
+          )}
         </div>
       )}
     </section>

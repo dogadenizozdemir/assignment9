@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useAuth } from "../AuthContext.jsx";
 import {
   createBook,
   deleteBook,
@@ -11,6 +12,7 @@ import {
   createAuthor,
   deleteAuthor,
   fetchAuthors,
+  updateAuthor,
 } from "../api/authors.js";
 import StatsPanel from "../components/StatsPanel.jsx";
 import AuthorPanel from "../components/AuthorPanel.jsx";
@@ -31,6 +33,9 @@ const DEFAULT_FILTERS = {
 };
 
 export default function BooksPage() {
+  const { user, logout } = useAuth();
+  const isAdmin = user?.role === "admin";
+
   const [books, setBooks] = useState([]);
   const [totalBooks, setTotalBooks] = useState(0);
   const [authors, setAuthors] = useState([]);
@@ -119,6 +124,11 @@ export default function BooksPage() {
     await loadAuthors();
   }
 
+  async function handleUpdateAuthor(authorId, payload) {
+    await updateAuthor(authorId, payload);
+    await Promise.all([loadAuthors(), reloadCurrentList()]);
+  }
+
   async function handleDeleteAuthor(authorId) {
     await deleteAuthor(authorId);
     if (filters.author === authorId) {
@@ -199,10 +209,30 @@ export default function BooksPage() {
   return (
     <div className="app-container">
       <header className="app-header">
-        <h1>Reading List</h1>
-        <p className="subtitle">
-          Track your books, manage authors, filter by tags or genre, and rate what you have read.
-        </p>
+        <div className="app-header-top">
+          <div>
+            <h1>Reading List</h1>
+            <p className="subtitle">
+              Track your books, manage authors, filter by tags or genre, and rate what you have read.
+            </p>
+          </div>
+
+          {user && (
+            <div className="session-bar">
+              <div className="session-user">
+                <span className="session-email">{user.email}</span>
+                <span className={`role-badge role-${user.role}`}>{user.role}</span>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={logout}
+              >
+                Log Out
+              </button>
+            </div>
+          )}
+        </div>
       </header>
 
       <main className="app-main">
@@ -210,7 +240,9 @@ export default function BooksPage() {
 
         <AuthorPanel
           authors={authors}
+          isAdmin={isAdmin}
           onCreateAuthor={handleCreateAuthor}
+          onUpdateAuthor={handleUpdateAuthor}
           onDeleteAuthor={handleDeleteAuthor}
         />
 
