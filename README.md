@@ -412,3 +412,28 @@ Keep-Alive: timeout=5
 ### 4. Expired Token Handling Across Backend and Frontend
 - **Backend:** When `exp` passes, `jwt.verify()` throws `TokenExpiredError`, which `requireAuth` translates into `401 Unauthorized` with `WWW-Authenticate: Bearer`.
 - **Frontend:** In `client/src/api/request.js`, any `401` response on a non-auth endpoint triggers `onUnauthorized()`, causing `AuthContext` to remove `readinglist_token` and `readinglist_user` from `localStorage` and redirect to `/login` with the banner `Your session has expired`.
+
+---
+
+## Architecture & Security Reasoning
+
+1. **Authentication vs. Authorization:**
+   Authentication (`requireAuth`) verifies *who* the caller is by validating their credentials at login or verifying the signed `Bearer` JWT on subsequent requests. Authorization (`requireRole("admin")` and `owner: req.user._id` query filters) determines *what* that authenticated identity is permitted to read or modify.
+
+2. **Why `bcrypt` (Cost 12) Instead of Fast Hashes Like SHA-256:**
+   Cryptographic hashes such as SHA-256 are designed for speed, allowing attackers with GPUs to test billions of guesses per second against a leaked database. `bcrypt` is deliberately slow and memory-hard, embeds a unique per-user cryptographic salt to defeat rainbow tables, and scales its work factor (`12` rounds) as hardware improves.
+
+3. **Why a Client Cannot Escalate Privileges by Editing the JWT Payload:**
+   Although the JWT header and payload (`{ sub, role, iat, exp }`) are Base64URL-encoded and readable by anyone, the third segment is an `HMAC-SHA256` signature computed with the server-only `JWT_SECRET`. Changing `"role":"user"` to `"role":"admin"` invalidates the signature, causing `jwt.verify()` to reject the token with `401 Unauthorized`.
+
+4. **Why `owner` Is Assigned From `req.user._id` Rather Than `req.body.owner`:**
+   Request bodies are fully controlled by the client. Trusting `req.body.owner` would allow an attacker to create records inside another user's reading list or forge ownership. Deriving `owner` exclusively from the verified JWT subject (`req.user._id`) guarantees server-enforced tenant isolation.
+
+5. **Why `cors()` Must Run Before `requireAuth`:**
+   Browsers send an unauthenticated `OPTIONS` preflight request before cross-origin requests carrying an `Authorization` header. If `requireAuth` ran before `cors()`, the preflight would fail with `401 Unauthorized` and the browser would block the actual API request.
+
+6. **Why Cross-User Book Access Returns `404` While Author Mutation Returns `403`:**
+   Books are private per user; filtering by `{ _id, owner: req.user._id }` returns `404 Not Found` for another user's book ID so the server does not confirm whether that ID exists. Authors are shared across all authenticated users, so their existence is known and `requireRole("admin")` explicitly returns `403 Forbidden` when a non-admin attempts `PATCH` or `DELETE`.
+
+7. **Defense-in-Depth for `passwordHash` Exclusion:**
+   Setting `select: false` prevents Mongoose from returning `passwordHash` in normal `find()` / `findById()` queries, while deleting `ret.passwordHash` in the shared `toJSON` transform guarantees that newly created documents (`user.toJSON()`) or queries using `.select("+passwordHash")` never leak the hash in HTTP JSON responses.
