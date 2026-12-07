@@ -319,3 +319,58 @@ Date: Mon, 07 Dec 2026 16:49:15 GMT
 Connection: keep-alive
 Keep-Alive: timeout=5
 ```
+
+---
+
+## Database & CORS Preflight Verification
+
+### Raw `users` Collection Inspection (No Plaintext Passwords)
+
+Querying the MongoDB `users` collection directly confirms that only `bcrypt` hashes (`$2b$12$...`) are persisted and no `password` field exists:
+
+```json
+[
+  {
+    "_id": "6b16e384ba232a51f8ee7b6f",
+    "email": "admin@example.com",
+    "passwordHash": "$2b$12$5OfBAIXTDcWf2.Y.xeSfy.IyTz/GhK.s/KHyA0wZxqkMz/1WrL5Ma",
+    "role": "admin"
+  },
+  {
+    "_id": "6b16e384ba232a51f8ee7b6e",
+    "email": "bob@example.com",
+    "passwordHash": "$2b$12$5OfBAIXTDcWf2.Y.xeSfy.IyTz/GhK.s/KHyA0wZxqkMz/1WrL5Ma",
+    "role": "user"
+  },
+  {
+    "_id": "6b16e384ba232a51f8ee7b6d",
+    "email": "alice@example.com",
+    "passwordHash": "$2b$12$5OfBAIXTDcWf2.Y.xeSfy.IyTz/GhK.s/KHyA0wZxqkMz/1WrL5Ma",
+    "role": "user"
+  },
+  {
+    "_id": "6b16e3877ec2a8ab724ae21a",
+    "email": "charlie@example.com",
+    "passwordHash": "$2b$12$soYjGyNb8RzBZ.I5rTQ15.01d3d./dJRRhA69mpkfFlQE5H1v3zRO",
+    "role": "user"
+  }
+]
+```
+
+### CORS `OPTIONS` Preflight Without `Authorization` Header (`204 No Content`)
+
+Browser preflight `OPTIONS` requests succeed without a Bearer token because `cors()` runs before `requireAuth`:
+
+```http
+HTTP/1.1 204 No Content
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin, Access-Control-Request-Headers
+Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE
+Access-Control-Allow-Headers: Authorization
+Access-Control-Expose-Headers: X-Total-Count
+Content-Length: 0
+Date: Mon, 07 Dec 2026 17:08:23 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+```
