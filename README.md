@@ -374,3 +374,41 @@ Date: Mon, 07 Dec 2026 17:08:23 GMT
 Connection: keep-alive
 Keep-Alive: timeout=5
 ```
+
+---
+
+## Practical Experiments
+
+### 1. Startup Guard With a Short `JWT_SECRET`
+Starting the server with `JWT_SECRET=too-short` fails immediately before listening on the port:
+```text
+$ JWT_SECRET=too-short node server/server.js
+Fatal: JWT_SECRET must be set and at least 32 characters long.
+```
+
+### 2. Verifying a Token Signed With a Different Secret
+A token signed with `HS256` using an unknown secret fails `jwt.verify()` in `requireAuth` and returns `401 Unauthorized`:
+```http
+HTTP/1.1 401 Unauthorized
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
+WWW-Authenticate: Bearer
+Content-Type: application/json; charset=utf-8
+Content-Length: 36
+ETag: W/"24-GNDyEGK1yBKJB1sFHYU2n5ZGC54"
+Date: Mon, 07 Dec 2026 17:27:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Invalid or expired token"}
+```
+
+### 3. Cross-User Book Access (`404 Not Found`) vs. Shared Author Mutation (`403 Forbidden`)
+- **Owner-scoped books (`GET /api/books/:id`):** Querying `Book.findOne({ _id, owner: req.user._id })` returns `null` when Bob requests Alice's book ID, producing `404 Not Found` so resource existence is not leaked to unauthorized users.
+- **Shared authors (`PATCH /api/authors/:id`):** Authors are shared across users, so existence is public to authenticated users; `requireRole("admin")` rejects a regular `user` with `403 Forbidden` (`Admin access required`).
+
+### 4. Expired Token Handling Across Backend and Frontend
+- **Backend:** When `exp` passes, `jwt.verify()` throws `TokenExpiredError`, which `requireAuth` translates into `401 Unauthorized` with `WWW-Authenticate: Bearer`.
+- **Frontend:** In `client/src/api/request.js`, any `401` response on a non-auth endpoint triggers `onUnauthorized()`, causing `AuthContext` to remove `readinglist_token` and `readinglist_user` from `localStorage` and redirect to `/login` with the banner `Your session has expired`.
