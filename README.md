@@ -437,3 +437,11 @@ Keep-Alive: timeout=5
 
 7. **Defense-in-Depth for `passwordHash` Exclusion:**
    Setting `select: false` prevents Mongoose from returning `passwordHash` in normal `find()` / `findById()` queries, while deleting `ret.passwordHash` in the shared `toJSON` transform guarantees that newly created documents (`user.toJSON()`) or queries using `.select("+passwordHash")` never leak the hash in HTTP JSON responses.
+
+---
+
+## Self-Study & Key Takeaways
+
+- **Stateless Session Lifecycle:** Storing a signed JWT in `localStorage` keeps the Express backend stateless across restarts while allowing `AuthContext` to rehydrate the session via `GET /api/auth/me` on page reload and clear stale credentials immediately when a `401` response arrives.
+- **Defense Against Timing & Enumeration Leaks:** Comparing non-existent emails against a real cost-12 dummy hash prevents user-enumeration via response timing, while returning `404 Not Found` (rather than `403`) on cross-user book lookups avoids revealing valid object IDs belonging to other accounts.
+- **Separation of Concerns Across Layers:** Centralizing `Bearer` token attachment and `401` expiration handling inside `client/src/api/request.js` keeps page components clean, just as `requireAuth` and `requireRole("admin")` isolate authentication and role checks from route business logic.
